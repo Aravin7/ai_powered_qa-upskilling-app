@@ -8,13 +8,23 @@ if(!url)throw new Error('BLOCKED: set TEST_DATABASE_URL to a migrated isolated P
 const client=new PrismaClient({adapter:new PrismaPg({connectionString:url,max:4})});
 const suffix=crypto.randomUUID();const emailA=`a-${suffix}@example.invalid`;const emailB=`b-${suffix}@example.invalid`;
 let a:Claims,b:Claims;
+const queryWarnings:string[]=[];
+const recordQueryWarning=(warning:Error)=>{if(warning.message.includes('Calling client.query() when the client is already executing a query'))queryWarnings.push(warning.message)};
 beforeAll(async()=>{
+ process.on('warning',recordQueryWarning);
  await client.invitation.createMany({data:[{email:emailA},{email:emailB}]});
  const ua=await admitGoogle(client,`sub-a-${suffix}`,emailA,'Synthetic A');const ub=await admitGoogle(client,`sub-b-${suffix}`,emailB,'Synthetic B');
  a={id:ua.id,email:emailA,sessionVersion:0};b={id:ub.id,email:emailB,sessionVersion:0};
 });
-afterAll(async()=>{await client.user.deleteMany({where:{email:{in:[emailA,emailB]}}});await client.invitation.deleteMany({where:{email:{in:[emailA,emailB]}}});await client.$disconnect()});
+afterAll(async()=>{process.off('warning',recordQueryWarning);await client.user.deleteMany({where:{email:{in:[emailA,emailB]}}});await client.invitation.deleteMany({where:{email:{in:[emailA,emailB]}}});await client.$disconnect()});
 describe('T01/T02/T08/T10 database controls',()=>{
+ it('loads authenticated state without overlapping queries on the transaction connection',async()=>{
+  const state=await getState(client,a);
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  expect(state.name).toBe('Synthetic A');expect(state.profile.planningRevision).toBe(0);
+  expect(state.skills).toEqual([]);expect(state.roadmap).toBeNull();
+  expect(queryWarnings).toEqual([]);
+ });
  it('denies account attachment by changed Google subject',async()=>{await expect(admitGoogle(client,`wrong-${suffix}`,emailA,'Wrong subject')).rejects.toThrow('Operator review')});
  it('serializes simultaneous profile writes and rejects the stale write',async()=>{const body={currentRole:'QA engineer',yearsExperience:6,hoursPerWeek:4,expectedRevision:0};const results=await Promise.allSettled([putProfile(client,a,body),putProfile(client,a,{...body,hoursPerWeek:7})]);expect(results.filter(x=>x.status==='fulfilled')).toHaveLength(1);expect((await getState(client,a)).profile.planningRevision).toBe(1)});
  it('prevents another learner updating a task',async()=>{

@@ -1,5 +1,17 @@
 # Build status — 22 October 2026 · IT6070
 
+## PostgreSQL transaction query sequencing — 8 December 2026
+
+Reproduced the pg concurrent-client-query deprecation in the isolated migrated `qa_pathways_disposable_20261103` database (port 55583): the new authenticated-state regression failed before the fix. `access()` and `getState()` now await each transaction query instead of dispatching groups through `Promise.all()`. Ownership checks, lock ordering, RepeatableRead isolation and returned state remain unchanged; independent transactions are not globally serialized.
+
+After the fix, typecheck passed, unit tests passed **286/286**, and the full isolated integration suite passed **136/136** across 10 files, without the overlapping-query warning. Initial sandbox connections were blocked; the test cluster and checks were run with tool-approved local database access. No application database, live Groq, credentials or allowances were used or modified. Production build and signed-in browser confirmation were not rerun for this correction.
+
+## Resource preview rendering correction — 8 December 2026
+
+Reproduced the `topic.label` crash by rendering a selected v5 direction containing `generated-test-review` through the legacy synthetic resource panel. That panel now renders only for mock processing with the matching synthetic library and no live-generation provenance. Unknown mock topics show recovery guidance instead of dereferencing a missing entry. Reviewed catalogue references and saved roadmap/progress data are unchanged.
+
+Local verification: `npm run typecheck` passed; `npm test` passed **286/286** across 13 files, including four new React rendering regressions (live v5 selection, mode/version mismatch, unknown topic, and working/stale legacy mock preview). These are synthetic render/unit checks, not browser or live Groq evidence. No database access, provider calls, credentials, allowance or catalogue changes. Build and database integration were not rerun for this UI-only correction.
+
 ## Reviewed roadmap v2 final local verification — 3 November 2026
 
 Typecheck passed; 282/282 unit tests passed including explicit injected task-field and no-practical-work checks. Production build passed. Full integration passed 135/135 using the dedicated disposable PostgreSQL cluster and intercepted provider HTTP; a separate prior-v1 saved-snapshot/completed-task read check also passed (1/1). Failed generation and atomic rollback checks preserve prior progress. The earlier 274-to-273 unit change reflected six replaced v1 output-mutation cases, four added Groq HTTP diagnostic cases and one v5 compact-contract case; nine explicit v2 injection/practical checks were subsequently added. PostgreSQL client emitted query-concurrency deprecation warnings. No live Groq request was made; live response compatibility remains unverified.
