@@ -1,6 +1,24 @@
 import { expect,it } from 'vitest';
 import { configurationVersion,groqConfigurationSchema } from '../src/lib/ai-execution';
 import { syntheticGroqConfiguration, syntheticWorkflowConfiguration } from './fixtures/groq-configuration';
+import { hourlyAttemptLimit } from '../src/lib/ai-config';
+const demoWindow={userId:'synthetic-learner',startsAt:'2026-12-08T14:00:00.000Z',expiresAt:'2026-12-08T15:30:00.000Z'};
+const demoEnvironment={NODE_ENV:'development',ENABLE_SYNTHETIC_PILOT:'true',AI_MODE:'groq',LOCAL_DEMO_QUOTA:JSON.stringify(demoWindow)};
+it('local demo quota gives only the named learner ten attempts during the bounded window',()=>{
+ expect(hourlyAttemptLimit('synthetic-learner',new Date(demoWindow.startsAt),demoEnvironment)).toBe(10);
+ expect(hourlyAttemptLimit('other-learner',new Date(demoWindow.startsAt),demoEnvironment)).toBe(5);
+});
+it.each([
+ {NODE_ENV:'production'},{NODE_ENV:'test'},{ENABLE_SYNTHETIC_PILOT:'false'},{AI_MODE:'mock'},
+ {LOCAL_DEMO_QUOTA:undefined},{LOCAL_DEMO_QUOTA:'invalid'},
+ {LOCAL_DEMO_QUOTA:JSON.stringify({...demoWindow,expiresAt:'2026-12-09T15:30:00.000Z'})},
+ {LOCAL_DEMO_QUOTA:JSON.stringify({...demoWindow,limit:100})},
+])('local demo quota fails closed for unsupported configuration %j',change=>{
+ expect(hourlyAttemptLimit('synthetic-learner',new Date(demoWindow.startsAt),{...demoEnvironment,...change})).toBe(5);
+});
+it('local demo quota restores five at expiry and cannot start early',()=>{
+ for(const time of [new Date(Date.parse(demoWindow.startsAt)-1),new Date(demoWindow.expiresAt),new Date(Date.parse(demoWindow.expiresAt)+1)])expect(hourlyAttemptLimit('synthetic-learner',time,demoEnvironment)).toBe(5);
+});
 it('GR-01 / R11: fixed model, confirmed free account and synthetic scope are mandatory',()=>{
  const config=syntheticGroqConfiguration();
  for(const changes of [{model:'gemini-flash-latest'},{freePlanConfirmed:false},{dataScope:'real-cvs'},{ceilingRequests:0},{unknown:true}])expect(groqConfigurationSchema.safeParse({...config,...changes}).success).toBe(false);

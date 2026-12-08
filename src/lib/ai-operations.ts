@@ -4,7 +4,7 @@ import type { PrismaClient, AIOperation } from '../generated/prisma/client';
 import { access, getState, type Claims, type Tx } from './store';
 import { catalogue } from './catalogue';
 import { assertRevision, compare, DomainError, generateSchema } from './domain';
-import { AI_LIMITS, signingSecret } from './ai-config';
+import { AI_LIMITS, signingSecret, hourlyAttemptLimit } from './ai-config';
 import { executionConfiguration, assertGroqDispatch, assertGroqWorkflow, processingDisclosure } from './ai-execution';
 import { createGroqProvider } from './groq-provider';
 import { providerRequest, PROVIDER_PROMPT_VERSION } from './ai-provider-request';
@@ -143,7 +143,8 @@ async function reserve(client: PrismaClient, claims: Claims, op: AIOperation) {
     if (current.attempts >= 2) throw new DomainError('ATTEMPT_LIMIT', 'Both permitted attempts have been used.', 502);
     if (op.deadline.getTime() - time.getTime() < 5000) throw new DomainError('DEADLINE', 'Insufficient time for another attempt.', 504);
     const count = await tx.aIAttempt.count({ where: { operation: { userId: claims.id }, reservedAt: { gt: new Date(time.getTime() - 3600000) } } });
-    if (count >= 5) throw new DomainError('QUOTA_EXHAUSTED', 'Five attempts have been reserved in the last hour. Try after older attempts expire.', 429);
+    const hourlyLimit=hourlyAttemptLimit(claims.id,time);
+    if (count >= hourlyLimit) throw new DomainError('QUOTA_EXHAUSTED', `${hourlyLimit===5?'Five':'Ten'} attempts have been reserved in the last hour. Try after older attempts expire.`, 429);
     const budget = await tx.fundingBudget.findUnique({ where: { id: config.budgetId } });
     const currency = config.mode === 'mock' ? 'MOCK' : 'REQUESTS';
     if (!budget || !budget.enabled || budget.mode !== config.mode || budget.currency !== currency || budget.pricingVersion !== config.version || budget.expiresAt <= time || budget.reserved + config.units > budget.ceiling) throw new DomainError('FUNDING_STOP', 'Shared funding is missing, expired or exhausted. No request was dispatched.', 503);

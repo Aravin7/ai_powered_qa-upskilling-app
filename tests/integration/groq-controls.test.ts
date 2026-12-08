@@ -145,6 +145,20 @@ it('GR-13 / R11: Groq respects the shared five-attempt rolling quota',async()=>{
  for(let attempt=0;attempt<5;attempt++)await generateRoadmap(attempt%2?second:first,claims,request());
  await expect(generateRoadmap(second,claims,request())).rejects.toMatchObject({code:'QUOTA_EXHAUSTED'});expect(http).toHaveBeenCalledTimes(5);
 });
+it('local demo window preserves all counters, caps ten attempts across instances and expires back to five',async()=>{
+ const start=new Date();
+ vi.stubEnv('NODE_ENV','development');vi.stubEnv('ENABLE_SYNTHETIC_PILOT','true');
+ vi.stubEnv('LOCAL_DEMO_QUOTA',JSON.stringify({userId:claims.id,startsAt:start.toISOString(),expiresAt:new Date(start.getTime()+3600000).toISOString()}));
+ const http=vi.fn(async()=>response(proposal()));vi.stubGlobal('fetch',http);
+ for(let attempt=0;attempt<10;attempt++)await generateRoadmap(attempt%2?second:first,claims,request());
+ await expect(generateRoadmap(second,claims,request())).rejects.toMatchObject({code:'QUOTA_EXHAUSTED'});
+ expect(http).toHaveBeenCalledTimes(10);
+ expect(await first.aIAttempt.count({where:{operation:{userId:claims.id}}})).toBe(10);
+ expect((await first.fundingBudget.findUniqueOrThrow({where:{id:budgetId}})).reserved).toBe(10);
+ vi.stubEnv('LOCAL_DEMO_QUOTA',JSON.stringify({userId:claims.id,startsAt:new Date(start.getTime()-3600000).toISOString(),expiresAt:start.toISOString()}));
+ await expect(generateRoadmap(first,claims,request())).rejects.toMatchObject({code:'QUOTA_EXHAUSTED',message:expect.stringContaining('Five attempts')});
+ expect(http).toHaveBeenCalledTimes(10);
+});
 it('GR-14 / R07/R11: provider rate limit stops after one reservation and preserves saved progress',async()=>{
  vi.stubGlobal('fetch',vi.fn(async()=>response(proposal())));const original=await generateRoadmap(first,claims,request());
  await patchTask(first,claims,original.state.roadmap!.tasks[0].id,{completed:true,expectedTaskRevision:0});

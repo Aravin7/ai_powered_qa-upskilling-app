@@ -15,7 +15,9 @@ export async function access(tx:Tx,claims:Claims,lock=false) {
   await tx.$queryRaw`SELECT email FROM "Invitation" WHERE email=${claims.email} FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${claims.id} FOR UPDATE`;
  }
- const [user,invitation]=await Promise.all([tx.user.findUnique({where:{id:claims.id}}),tx.invitation.findUnique({where:{email:claims.email}})]);
+ // Transaction queries share one connection; await each before starting another.
+ const user=await tx.user.findUnique({where:{id:claims.id}});
+ const invitation=await tx.invitation.findUnique({where:{email:claims.email}});
  if(!user || user.status!=='active' || user.email!==claims.email || user.sessionVersion!==claims.sessionVersion || !invitation?.active) throw new DomainError('ACCESS_ENDED','Your session or invitation has ended. Sign in again.',403);
  return user;
 }
@@ -35,13 +37,11 @@ export async function admitGoogle(client:PrismaClient,subject:string,email:strin
 export async function getState(client:PrismaClient,claims:Claims):Promise<AppState> {
  return client.$transaction(async tx=>{
   const user=await access(tx,claims);
-  const [p,skills,consents,roadmap,exploration]=await Promise.all([
-   tx.profile.findUniqueOrThrow({where:{userId:user.id}}),
-   tx.confirmedSkill.findMany({where:{userId:user.id},orderBy:{key:'asc'}}),
-   tx.consent.findMany({where:{userId:user.id},orderBy:{sequence:'asc'}}),
-   tx.roadmap.findFirst({where:{userId:user.id,status:'active'},include:{tasks:{orderBy:{position:'asc'}}}}),
-   tx.pathwayExploration.findUnique({where:{userId:user.id}})
-  ]);
+  const p=await tx.profile.findUniqueOrThrow({where:{userId:user.id}});
+  const skills=await tx.confirmedSkill.findMany({where:{userId:user.id},orderBy:{key:'asc'}});
+  const consents=await tx.consent.findMany({where:{userId:user.id},orderBy:{sequence:'asc'}});
+  const roadmap=await tx.roadmap.findFirst({where:{userId:user.id,status:'active'},include:{tasks:{orderBy:{position:'asc'}}}});
+  const exploration=await tx.pathwayExploration.findUnique({where:{userId:user.id}});
   const current={cv_extraction:false,roadmap_generation:false};
   const selected=await tx.reviewedDirection.findUnique({where:{userId:user.id}});
   const active=await tx.requirementActivation.findUnique({where:{id:'active'}});
